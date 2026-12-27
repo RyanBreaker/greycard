@@ -920,8 +920,8 @@ impl DngTags {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shot {
     pub lens_make: Option<String>,
-    /// The lens's name as the camera wrote it (`LensModel`), or as the
-    /// decoder's own lens table names it when the tag is missing.
+    /// The lens name greycard displays and matches against lensfun, from
+    /// EXIF `LensModel` or the decoder's lens database.
     pub lens_model: Option<String>,
     /// Focal length, millimeters.
     pub focal_length: Option<f32>,
