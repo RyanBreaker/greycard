@@ -1511,6 +1511,9 @@ impl Exif {
         Shot {
             lens_make: None,
             lens_model: self.lens.clone(),
+            // The index does not keep it: the develop reads it from the
+            // decode.
+            decoder_lens_model: None,
             focal_length: self.focal.map(|v| v as f32),
             f_number: self.aperture.map(|v| v as f32),
             focus_distance: None,

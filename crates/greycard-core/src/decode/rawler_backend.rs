@@ -10,6 +10,11 @@ use ::rawler::rawimage::RawPhotometricInterpretation;
 use ::rawler::rawsource::RawSource;
 use ::rawler::{CFA, Orientation as RawlerOrientation, RawImage, RawImageData};
 
+/// The EXIF and lens metadata rawler reads alongside the samples. Carried
+/// as rawler's own type so it can be written straight back into a DNG; the
+/// engine does not interpret it.
+pub use ::rawler::decoders::RawMetadata;
+
 use super::Decoder;
 use super::buffers::{Filled, Permit, Taken};
 use crate::error::{Error, Result};
@@ -17,10 +22,6 @@ use crate::raw::{
     BlackDeltas, Calibration, CfaColor, CfaPattern, DngTags, LevelPattern, Levels, Mosaic,
     Orientation, RawFrame, Rect, Samples, SensorLayout, Shot,
 };
-/// The EXIF and lens metadata rawler reads alongside the samples. Carried
-/// as rawler's own type so it can be written straight back into a DNG; the
-/// engine does not interpret it.
-pub use ::rawler::decoders::RawMetadata;
 
 /// rawler's decoder of `source`, once its directories are judged to
 /// ask for no more memory than a real file's do
@@ -2223,6 +2224,12 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
             .or_else(|| metadata.lens.as_ref().map(|l| l.lens_make.clone())),
         lens_model: text(&exif.lens_model)
             .or_else(|| metadata.lens.as_ref().map(|l| l.lens_name.clone())),
+        decoder_lens_model: metadata
+            .lens
+            .as_ref()
+            .map(|l| l.lens_model.trim())
+            .filter(|name| !name.is_empty() && Some(*name) != exif.lens_model.as_deref())
+            .map(str::to_string),
         focal_length: exif.focal_length.as_ref().and_then(rational),
         f_number: exif.fnumber.as_ref().and_then(rational),
         focus_distance: exif.subject_distance.as_ref().and_then(rational),
@@ -2289,7 +2296,9 @@ fn metadata_of(
 /// that lensfun uses (Sony's "E 18-300mm F3.5-6.3 B061" becomes
 /// "18-300mm F3.5-6.3 Di III-A VC VXD"). The resolved description stays
 /// in `metadata.lens`; the camera's standard tag stays the name greycard
-/// shows, matches, and exports. An ARW without the tag keeps rawler's
+/// shows and exports, and the one a lens profile is looked for by when
+/// rawler's ([`Shot::decoder_lens_model`]) finds none. An ARW without the tag, or with one of no letter or
+/// digit (the "----" of a lens the body does not know), keeps rawler's
 /// resolved name.
 fn with_sony_exif_lens_model(
     decoder: &dyn ::rawler::decoders::Decoder,
@@ -2312,7 +2321,7 @@ fn with_sony_exif_lens_model(
         .get_entry(ExifTag::LensModel)
         .and_then(|entry| entry.value.as_string())
         .map(|model| model.trim().to_string())
-        .filter(|model| !model.is_empty())
+        .filter(|model| model.chars().any(char::is_alphanumeric))
     else {
         return;
     };
@@ -4646,12 +4655,33 @@ mod tests {
             shot_of(&named).lens_model.as_deref(),
             Some("E 18-300mm F3.5-6.3 B061")
         );
+        // rawler's name goes along, for finding the profile.
+        assert_eq!(
+            shot_of(&named).decoder_lens_model.as_deref(),
+            Some("18-300mm F3.5-6.3 Di III-A VC VXD")
+        );
 
         let unnamed = sony_arw_metadata(None);
         assert_eq!(
             unnamed.exif.lens_model.as_deref(),
             Some("18-300mm F3.5-6.3 Di III-A VC VXD")
         );
+        assert_eq!(shot_of(&unnamed).decoder_lens_model, None, "the same name");
+    }
+
+    /// A Sony's EXIF name with no letter or digit names no lens, so
+    /// rawler's stands.
+    #[test]
+    fn a_sonys_lens_model_of_dashes_or_spaces_is_no_name() {
+        for blank in ["----", "   ", "- - -"] {
+            let shot = shot_of(&sony_arw_metadata(Some(blank)));
+            assert_eq!(
+                shot.lens_model.as_deref(),
+                Some("18-300mm F3.5-6.3 Di III-A VC VXD"),
+                "{blank:?}"
+            );
+            assert_eq!(shot.decoder_lens_model, None, "{blank:?}");
+        }
     }
 
     /// A Nikon's metadata as rawler gives it, with the zones `standard`
